@@ -958,6 +958,8 @@ const calculateTimeRangeMinutes = (startTime, endTime) => {
 };
 const formatClockTime = (date = /* @__PURE__ */ new Date()) => `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 const EMPTY_WORKLOAD_FORM = {
+  medalsBefore: "",
+  medalsAfter: "",
   machineName: "",
   payoutRate: "105",
   startTime: "",
@@ -978,6 +980,17 @@ const readLocalWorkloadBackup = () => {
   }
 };
 const hasLocalWorkloadBackup = () => Object.values(readLocalWorkloadBackup()).some((items) => Array.isArray(items) && items.length > 0);
+const investedMedals = ({ medalsBefore, medalsAfter }) => medalsBefore === "" || medalsAfter === "" ? null : Number(medalsBefore) - Number(medalsAfter);
+const encodeWorkloadMemo = ({ memo, medalsBefore, medalsAfter, startTime, endTime }) => {
+  if (!medalsBefore && !medalsAfter && !startTime && !endTime) return memo;
+  return memo + "\n[RUKO:v1|" + [medalsBefore, medalsAfter, startTime, endTime].join("|") + "]";
+};
+const decodeWorkloadMemo = (memo) => {
+  const match = /\n\[RUKO:v1\|(\d*)\|(\d*)\|((?:\d\d:\d\d)?)\|((?:\d\d:\d\d)?)\]$/.exec(memo);
+  if (!match) return { memo, medalsBefore: "", medalsAfter: "", startTime: "", endTime: "" };
+  const [, medalsBefore, medalsAfter, startTime, endTime] = match;
+  return { memo: memo.slice(0, match.index), medalsBefore, medalsAfter, startTime, endTime };
+};
 const normalizeWorkloadRow = (row) => ({
   id: row.id,
   date: row.date,
@@ -985,7 +998,7 @@ const normalizeWorkloadRow = (row) => ({
   payoutRate: row.payout_rate === null || row.payout_rate === void 0 ? "" : row.payout_rate.toString(),
   playTime: row.play_time === null || row.play_time === void 0 ? "" : row.play_time.toString(),
   playCount: row.play_count === null || row.play_count === void 0 ? "" : row.play_count.toString(),
-  memo: row.memo || "",
+  ...decodeWorkloadMemo(row.memo || ""),
   workValue: Number(row.work_value) || 0,
   createdAt: row.created_at
 });
@@ -1408,6 +1421,13 @@ const App = () => {
   const [hasLocalBackup, setHasLocalBackup] = useState(() => hasLocalWorkloadBackup());
   const [isWorkloadModalOpen, setIsWorkloadModalOpen] = useState(false);
   const [workloadForm, setWorkloadForm] = useState(EMPTY_WORKLOAD_FORM);
+  const investment = investedMedals(workloadForm);
+  const openWorkload = (item = EMPTY_WORKLOAD_FORM) => {
+    setWorkloadForm({ ...item });
+    setSelectedTargetLabel("");
+    setWorkloadError("");
+    setIsWorkloadModalOpen(true);
+  };
   const [isMachineDropdownOpen, setIsMachineDropdownOpen] = useState(false);
   const [activeMachineOptionIndex, setActiveMachineOptionIndex] = useState(0);
   const [selectedTargetLabel, setSelectedTargetLabel] = useState("");
@@ -1749,6 +1769,7 @@ const App = () => {
     }
   };
   const saveWorkload = async () => {
+    if (workloadSaving || investment < 0) return;
     if (!workloadForm.machineName.trim()) return triggerToast("\u6A5F\u7A2E\u540D\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044");
     if (!supabase || !session) {
       setWorkloadError("\u4ED5\u4E8B\u91CF\u3092\u4FDD\u5B58\u3059\u308B\u306B\u306F\u30ED\u30B0\u30A4\u30F3\u304C\u5FC5\u8981\u3067\u3059");
@@ -1762,16 +1783,16 @@ const App = () => {
     setWorkloadSaving(true);
     setWorkloadError("");
     try {
-      const { error } = await supabase.from("workload_entries").insert({
-        user_id: session.user.id,
-        date: dateKey,
+      const values = {
         machine_name: workloadForm.machineName.trim(),
         payout_rate: payoutRate,
         play_time: playTime,
         play_count: playCount,
-        memo: workloadForm.memo || "",
+        memo: encodeWorkloadMemo(workloadForm),
         work_value: workValue
-      });
+      };
+      const entries = supabase.from("workload_entries");
+      const { error } = workloadForm.id ? await entries.update(values).eq("id", workloadForm.id).eq("user_id", session.user.id).select("id").single() : await entries.insert({ ...values, user_id: session.user.id, date: dateKey });
       if (error) throw error;
       setIsWorkloadModalOpen(false);
       setWorkloadForm({ ...EMPTY_WORKLOAD_FORM });
@@ -2356,7 +2377,7 @@ const App = () => {
           /* @__PURE__ */ jsxs(
             "button",
             {
-              onClick: () => setIsWorkloadModalOpen(true),
+              onClick: () => openWorkload(),
               className: "w-full bg-blue-600 text-white font-bold py-3.5 rounded-xl shadow-md flex justify-center items-center gap-2 active:bg-blue-700 transition-colors",
               children: [
                 /* @__PURE__ */ jsx(Plus, { size: 20 }),
@@ -2393,6 +2414,26 @@ const App = () => {
                 item.playCount,
                 "G"
               ] })
+            ] }),
+            /* @__PURE__ */ jsxs("div", { className: "flex items-center justify-between gap-2 text-xs", children: [
+              /* @__PURE__ */ jsx("div", { className: "text-gray-600", children: investedMedals(item) !== null ? /* @__PURE__ */ jsxs("strong", { children: [
+                "\u6295\u8CC7 ",
+                investedMedals(item).toLocaleString(),
+                "\u679A"
+              ] }) : item.medalsBefore ? "\u6295\u8CC7\u524D " + item.medalsBefore + "\u679A" : item.medalsAfter ? "\u6295\u8CC7\u5F8C " + item.medalsAfter + "\u679A" : null }),
+              /* @__PURE__ */ jsxs(
+                "button",
+                {
+                  type: "button",
+                  disabled: deletingWorkloadId === item.id,
+                  onClick: () => openWorkload(item),
+                  className: "flex items-center gap-1 px-3 py-2 text-blue-600 font-bold bg-blue-50 rounded-lg",
+                  children: [
+                    /* @__PURE__ */ jsx(Edit2, { size: 14 }),
+                    "\u7DE8\u96C6"
+                  ]
+                }
+              )
             ] }),
             item.memo && /* @__PURE__ */ jsx("p", { className: "text-xs text-gray-600 whitespace-pre-wrap bg-gray-100 p-2 rounded-lg mt-2", children: item.memo }),
             /* @__PURE__ */ jsx(
@@ -2630,8 +2671,9 @@ const App = () => {
     ] }),
     isWorkloadModalOpen && session && /* @__PURE__ */ jsx("div", { className: "fixed inset-0 bg-black/60 z-[120] flex items-center justify-center p-4 backdrop-blur-sm", children: /* @__PURE__ */ jsxs("div", { className: "bg-white rounded-2xl w-full max-w-sm p-5 shadow-2xl animate-in fade-in zoom-in-95 duration-200", children: [
       /* @__PURE__ */ jsxs("h2", { className: "text-lg font-black mb-4 text-gray-800 border-b pb-2 flex items-center gap-2", children: [
-        /* @__PURE__ */ jsx(Plus, { size: 18, className: "text-blue-500" }),
-        "\u7A3C\u50CD\u3092\u8A18\u9332 (",
+        workloadForm.id ? /* @__PURE__ */ jsx(Edit2, { size: 18, className: "text-blue-500" }) : /* @__PURE__ */ jsx(Plus, { size: 18, className: "text-blue-500" }),
+        workloadForm.id ? "\u7A3C\u50CD\u8A18\u9332\u3092\u7DE8\u96C6" : "\u7A3C\u50CD\u3092\u8A18\u9332",
+        " (",
         displayDateStr(currentDate),
         ")"
       ] }),
@@ -2830,6 +2872,30 @@ const App = () => {
           ] })
         ] }),
         /* @__PURE__ */ jsx("p", { className: "text-[10px] text-gray-400 text-right mb-2", children: "\u203B\u6642\u9593\u3068\u56DE\u8EE2\u6570\u306F\u9023\u52D5 (1\u6642\u9593=800G)" }),
+        /* @__PURE__ */ jsxs("fieldset", { className: "min-w-0", children: [
+          /* @__PURE__ */ jsx("legend", { className: "text-xs font-bold text-gray-600 mb-1", children: "\u6301\u3061\u30E1\u30C0\u30EB\uFF08\u4EFB\u610F\u30FB\u679A\uFF09" }),
+          /* @__PURE__ */ jsx("div", { className: "grid grid-cols-2 gap-2", children: ["medalsBefore", "medalsAfter"].map((field) => /* @__PURE__ */ jsxs("label", { className: "text-xs text-gray-600 font-bold", children: [
+            field === "medalsBefore" ? "\u6295\u8CC7\u524D" : "\u6295\u8CC7\u5F8C",
+            /* @__PURE__ */ jsx(
+              "input",
+              {
+                type: "text",
+                inputMode: "numeric",
+                placeholder: "\u672A\u5165\u529B",
+                value: workloadForm[field],
+                className: "mt-1 w-full border border-gray-300 rounded-lg p-2 text-base text-gray-900",
+                onChange: (e) => {
+                  const value = e.target.value.normalize("NFKC").replace(/,/g, "");
+                  if (/^\d{0,9}$/.test(value)) setWorkloadForm((prev) => ({ ...prev, [field]: value }));
+                }
+              }
+            )
+          ] }, field)) }),
+          /* @__PURE__ */ jsx("div", { "aria-live": "polite", className: "mt-2 text-sm font-bold", children: investment < 0 ? /* @__PURE__ */ jsx("span", { className: "text-red-600", children: "\u6295\u8CC7\u5F8C\u306E\u679A\u6570\u304C\u6295\u8CC7\u524D\u3092\u8D85\u3048\u3066\u3044\u307E\u3059\u3002" }) : /* @__PURE__ */ jsxs("span", { className: "text-blue-600", children: [
+            "\u6295\u8CC7\u679A\u6570\uFF1A",
+            investment === null ? "\u672A\u8A08\u7B97" : investment.toLocaleString() + "\u679A"
+          ] }) })
+        ] }),
         /* @__PURE__ */ jsxs("div", { className: "bg-gray-50 rounded-xl px-4 py-3 text-gray-900 shadow-sm border border-gray-300 flex items-center justify-between gap-3", children: [
           /* @__PURE__ */ jsx("div", { children: /* @__PURE__ */ jsx("p", { className: "text-xs text-gray-700 font-black", children: "\u4ED5\u4E8B\u91CF" }) }),
           /* @__PURE__ */ jsxs("div", { className: "text-xl font-black whitespace-nowrap text-gray-900", children: [
@@ -2853,14 +2919,14 @@ const App = () => {
       ] }),
       workloadError && /* @__PURE__ */ jsx("p", { className: "mt-4 text-xs font-bold text-red-500 bg-red-50 border border-red-100 rounded-lg px-3 py-2", children: workloadError }),
       /* @__PURE__ */ jsxs("div", { className: "flex gap-3 mt-5 pt-3 border-t border-gray-100", children: [
-        /* @__PURE__ */ jsx("button", { onClick: () => setIsWorkloadModalOpen(false), className: "flex-1 bg-gray-100 text-gray-700 font-bold py-2.5 rounded-xl active:bg-gray-200", children: "\u30AD\u30E3\u30F3\u30BB\u30EB" }),
+        /* @__PURE__ */ jsx("button", { disabled: workloadSaving, onClick: () => setIsWorkloadModalOpen(false), className: "flex-1 bg-gray-100 text-gray-700 font-bold py-2.5 rounded-xl active:bg-gray-200", children: "\u30AD\u30E3\u30F3\u30BB\u30EB" }),
         /* @__PURE__ */ jsx(
           "button",
           {
             onClick: saveWorkload,
-            disabled: workloadSaving,
+            disabled: workloadSaving || investment < 0,
             className: "flex-1 bg-blue-600 disabled:bg-blue-300 text-white font-bold py-2.5 rounded-xl shadow-md active:bg-blue-700",
-            children: workloadSaving ? "\u4FDD\u5B58\u4E2D..." : "\u4FDD\u5B58"
+            children: workloadSaving ? "\u4FDD\u5B58\u4E2D..." : workloadForm.id ? "\u66F4\u65B0" : "\u4FDD\u5B58"
           }
         )
       ] })
