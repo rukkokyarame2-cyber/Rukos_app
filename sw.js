@@ -1,8 +1,8 @@
-const CACHE_NAME = 'ruko-slot-app-vworkload-medals-v1';
+const CACHE_NAME = 'ruko-slot-app-v20261220-basilisk';
 const APP_SHELL_URLS = [
   './',
   './index.html',
-  './app.js?v=workload-medals-v1',
+  './app.js?v=20261220-basilisk',
   './manifest.webmanifest',
   './apple-touch-icon.png',
   './ruko-app-loading.png',
